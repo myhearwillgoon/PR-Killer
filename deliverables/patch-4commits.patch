@@ -1,0 +1,856 @@
+From 69b976a79ab901ae33663cb74ca4f3f649c9a2cc Mon Sep 17 00:00:00 2001
+From: myhearwillgoon <lenovo@meta-chip.com>
+Date: Wed, 15 Jul 2026 09:49:31 +0800
+Subject: [PATCH 1/4] docs(core): Add module-level documentation to lib.rs and
+ node.rs
+
+---
+ crates/core/src/lib.rs  | 38 ++++++++++++++++++++++++++++++++++----
+ crates/core/src/node.rs | 20 ++++++++++++++++++--
+ 2 files changed, 52 insertions(+), 6 deletions(-)
+
+diff --git a/crates/core/src/lib.rs b/crates/core/src/lib.rs
+index addb5d4..5b50b2d 100644
+--- a/crates/core/src/lib.rs
++++ b/crates/core/src/lib.rs
+@@ -1,9 +1,39 @@
+ /*!
+-This module contains the core library for ast-grep.
++# ast-grep-core
+ 
+-It provides APIs for parsing, traversing, searching and replacing tree-sitter nodes.
+-Usually you will only need ast-grep CLI instead of this crate.
+-But if you want to use ast-grep as a library, this is the right place.
++The core library for ast-grep - a structural search and replace tool.
++
++This crate provides APIs for parsing, traversing, searching and replacing tree-sitter nodes.
++While most users will use the ast-grep CLI, this library enables programmatic use cases.
++
++## Key Concepts
++
++- **Pattern**: A structural pattern that describes AST nodes to match
++- **Matcher**: A trait for types that can match nodes against patterns
++- **Node**: Represents an AST node with tree-sitter integration
++- **Language**: Language-specific configurations for parsing
++
++## Example Usage
++
++```rust,ignore
++use ast_grep_core::{AstGrep, Language};
++
++// Create an AST grep instance for TypeScript
++let ast = Tsx.ast_grep("const x = 1");
++
++// Find and replace using a pattern
++ast.replace("const $A = $B", "let $A = $B");
++let result = ast.generate();
++```
++
++## Module Organization
++
++- `language`: Language-specific tree-sitter configurations
++- `matcher`: Pattern matching traits and implementations
++- `meta_var`: Meta variable handling for pattern captures
++- `ops`: Composable operations for complex patterns
++- `replacer`: Code transformation and generation
++- `source`: Source document handling
+ */
+ 
+ pub mod language;
+diff --git a/crates/core/src/node.rs b/crates/core/src/node.rs
+index 8a3ab68..6af7070 100644
+--- a/crates/core/src/node.rs
++++ b/crates/core/src/node.rs
+@@ -1,5 +1,21 @@
+-use crate::Doc;
+-use crate::Language;
++//! AST node representation and operations.
++//!
++//! This module provides types for working with AST nodes, including:
++//! - [`Node`]: Represents a single AST node
++//! - [`Root`]: Owns the source code and the parse tree
++//! - [`Position`]: Represents a position in source code
++//!
++//! # Examples
++//!
++//! ```rust,ignore
++//! use ast_grep_core::{Root, Language};
++//! use ast_grep_core::language::Tsx;
++//!
++//! let code = Root::str("let x = 1", Tsx);
++//! let root_node = code.root();
++//! // Now you can traverse and match against nodes
++//! ```
++use crate::{Doc, Language};
+ use crate::matcher::{Matcher, MatcherExt, NodeMatch};
+ use crate::replacer::Replacer;
+ use crate::source::{Content, Edit as E, SgNode};
+-- 
+2.43.0
+
+
+From eac18f5c37181653b0b95e8c7b8caf1a1da26faf Mon Sep 17 00:00:00 2001
+From: myhearwillgoon <lenovo@meta-chip.com>
+Date: Wed, 15 Jul 2026 09:49:31 +0800
+Subject: [PATCH 2/4] docs(core): Document matcher traits and operation
+ combinators
+
+---
+ crates/core/src/matcher.rs |  99 ++++++++++++++--
+ crates/core/src/ops.rs     | 223 +++++++++++++++++++++++++++++++++++++
+ 2 files changed, 313 insertions(+), 9 deletions(-)
+
+diff --git a/crates/core/src/matcher.rs b/crates/core/src/matcher.rs
+index 951c471..0891cf3 100644
+--- a/crates/core/src/matcher.rs
++++ b/crates/core/src/matcher.rs
+@@ -23,11 +23,27 @@ pub use text::{RegexMatcher, RegexMatcherError};
+ 
+ /// `Matcher` defines whether a tree-sitter node matches certain pattern,
+ /// and update the matched meta-variable values in `MetaVarEnv`.
+-/// N.B. At least one positive term is required for matching
++///
++/// N.B. At least one positive term is required for matching.
++///
++/// # Example
++///
++/// ```rust
++/// use ast_grep_core::matcher::{Matcher, MatcherExt};
++///
++/// // Using a string pattern directly
++/// let pattern: &str = "let $A = $B";
++/// // The pattern can match nodes using match_node or match_node_with_env
++/// ```
+ pub trait Matcher {
+-  /// Returns the node why the input is matched or None if not matched.
+-  /// The return value is usually input node itself, but it can be different node.
+-  /// For example `Has` matcher can return the child or descendant node.
++  /// Returns the node when the input matches or `None` if not matched.
++  ///
++  /// The return value is usually the input node itself, but it can be a different node.
++  /// For example, the `Has` matcher can return a child or descendant node.
++  ///
++  /// # Parameters
++  /// - `node`: The AST node to match against
++  /// - `env`: Mutable reference to the meta-variable environment, updated with captures
+   fn match_node_with_env<'tree, D: Doc>(
+     &self,
+     _node: Node<'tree, D>,
+@@ -35,22 +51,47 @@ pub trait Matcher {
+   ) -> Option<Node<'tree, D>>;
+ 
+   /// Returns a bitset for all possible target node kind ids.
+-  /// Returns None if the matcher needs to try against all node kind.
++  ///
++  /// Returns `None` if the matcher needs to try against all node kinds.
++  /// This is used for optimization to skip unnecessary matching attempts.
+   fn potential_kinds(&self) -> Option<BitSet> {
+     None
+   }
+ 
+-  /// get_match_len will skip trailing anonymous child node to exclude punctuation.
+-  // This is not included in NodeMatch since it is only used in replace
++  /// Returns the match length for replacement purposes.
++  ///
++  /// This skips trailing anonymous child nodes to exclude punctuation.
++  /// Not included in `NodeMatch` since it is only used in replace operations.
+   fn get_match_len<D: Doc>(&self, _node: Node<'_, D>) -> Option<usize> {
+     None
+   }
+ }
+ 
+-/// MatcherExt provides additional utility methods for `Matcher`.
+-/// It is implemented for all types that implement `Matcher`.
++/// `MatcherExt` provides additional utility methods for `Matcher`.
++///
++/// This trait is automatically implemented for all types that implement [`Matcher`].
++/// It provides convenient methods for common matching operations.
++///
+ /// N.B. This trait is not intended to be implemented by users.
++///
++/// # Example
++///
++/// ```rust
++/// use ast_grep_core::matcher::MatcherExt;
++///
++/// let pattern = "let $A = $B";
++/// // Use match_node or find_node directly on patterns
++/// ```
+ pub trait MatcherExt: Matcher {
++  /// Matches a single node and returns a `NodeMatch` with captured variables.
++  ///
++  /// # Example
++  ///
++  /// ```rust
++  /// use ast_grep_core::matcher::MatcherExt;
++  ///
++  /// // pattern.match_node(node) returns Option<NodeMatch>
++  /// ```
+   fn match_node<'tree, D: Doc>(&self, node: Node<'tree, D>) -> Option<NodeMatch<'tree, D>> {
+     // in future we might need to customize initial MetaVarEnv
+     let mut env = Cow::Owned(MetaVarEnv::new());
+@@ -58,6 +99,17 @@ pub trait MatcherExt: Matcher {
+     Some(NodeMatch::new(node, env.into_owned()))
+   }
+ 
++  /// Performs a depth-first search to find the first matching node.
++  ///
++  /// This searches through the node and all its descendants.
++  ///
++  /// # Example
++  ///
++  /// ```rust
++  /// use ast_grep_core::matcher::MatcherExt;
++  ///
++  /// // pattern.find_node(root) searches from root downward
++  /// ```
+   fn find_node<'tree, D: Doc>(&self, node: Node<'tree, D>) -> Option<NodeMatch<'tree, D>> {
+     for n in node.dfs() {
+       if let Some(ret) = self.match_node(n.clone()) {
+@@ -107,6 +159,22 @@ where
+   }
+ }
+ 
++/// A matcher that matches any node.
++///
++/// This is the identity element for AND operations - combining any pattern
++/// with `MatchAll` using AND will just match the original pattern.
++///
++/// # Example
++///
++/// ```rust,ignore
++/// use ast_grep_core::matcher::{MatchAll, MatcherExt};
++/// use ast_grep_core::{Root, Language};
++/// use ast_grep_core::language::Tsx;
++///
++/// let code = Root::str("let x = 1", Tsx);
++/// let matcher = MatchAll;
++/// // This will match any node in the AST
++/// ```
+ pub struct MatchAll;
+ impl Matcher for MatchAll {
+   fn match_node_with_env<'tree, D: Doc>(
+@@ -123,6 +191,19 @@ impl Matcher for MatchAll {
+   }
+ }
+ 
++/// A matcher that matches nothing.
++///
++/// This is the identity element for OR operations - combining any pattern
++/// with `MatchNone` using OR will just match the original pattern.
++///
++/// # Example
++///
++/// ```rust
++/// use ast_grep_core::matcher::{MatchNone, MatcherExt};
++///
++/// let matcher = MatchNone;
++/// // This will never match any node
++/// ```
+ pub struct MatchNone;
+ impl Matcher for MatchNone {
+   fn match_node_with_env<'tree, D: Doc>(
+diff --git a/crates/core/src/ops.rs b/crates/core/src/ops.rs
+index 4d92ce9..89f2b03 100644
+--- a/crates/core/src/ops.rs
++++ b/crates/core/src/ops.rs
+@@ -1,9 +1,51 @@
++//! Composable operations for pattern matching.
++//!
++//! This module provides logical combinators for creating complex patterns
++//! from simple ones. You can combine patterns using `And`, `Or`, `Not`,
++//! `All`, and `Any` to express sophisticated matching logic.
++//!
++//! # Examples
++//!
++//! ```rust
++//! use ast_grep_core::ops::Op;
++//!
++//! // Match either pattern A OR pattern B
++//! let matcher = Op::either("let a = 1").or("const b = 2");
++//!
++//! // Match pattern A AND pattern B
++//! let matcher = Op::every("let a = $_").and(Op::not("let a = 123"));
++//!
++//! // Match ALL patterns
++//! let matcher = Op::all(["pattern1", "pattern2", "pattern3"]);
++//!
++//! // Match ANY pattern
++//! let matcher = Op::any(["pattern1", "pattern2", "pattern3"]);
++//!
++//! // Negate a pattern
++//! let matcher = Op::not("console.log");
++//! ```
++
+ use crate::matcher::{MatchAll, MatchNone, Matcher};
+ use crate::meta_var::MetaVarEnv;
+ use crate::{Doc, Node};
+ use bit_set::BitSet;
+ use std::borrow::Cow;
+ 
++/// Matches when both patterns match the same node.
++///
++/// # Type Parameters
++/// - `P1`: First pattern type
++/// - `P2`: Second pattern type
++///
++/// # Example
++///
++/// ```rust
++/// use ast_grep_core::ops::Op;
++///
++/// // Match 'let a = $_' but exclude 'let a = 123'
++/// let matcher = Op::every("let a = $_")
++///     .and(Op::not("let a = 123"));
++/// ```
+ pub struct And<P1: Matcher, P2: Matcher> {
+   pattern1: P1,
+   pattern2: P2,
+@@ -40,6 +82,25 @@ where
+   }
+ }
+ 
++/// Matches when all patterns match the same node.
++///
++/// Similar to [`And`], but accepts a variable number of patterns.
++/// Pre-computes potential node kinds for optimization.
++///
++/// # Type Parameters
++/// - `P`: Pattern type
++///
++/// # Example
++///
++/// ```rust
++/// use ast_grep_core::ops::All;
++///
++/// // All patterns must match
++/// let matcher = All::new([
++///     "let a = $_",
++///     "let $B = $_",
++/// ]);
++/// ```
+ // we pre-compute and cache potential_kinds. So patterns should not be mutated.
+ // Box<[P]> is used here for immutability so that kinds will never be invalidated.
+ #[derive(Clone)]
+@@ -104,6 +165,25 @@ impl<P: Matcher> Matcher for All<P> {
+   }
+ }
+ 
++/// Matches when any of the patterns match the same node.
++///
++/// Similar to [`Or`], but accepts a variable number of patterns.
++/// Pre-computes potential node kinds for optimization.
++///
++/// # Type Parameters
++/// - `P`: Pattern type
++///
++/// # Example
++///
++/// ```rust
++/// use ast_grep_core::ops::Any;
++///
++/// // Match any of the patterns
++/// let matcher = Any::new([
++///     "let a = 1",
++///     "const a = 1",
++/// ]);
++/// ```
+ // Box<[P]> for immutability and potential_kinds cache correctness
+ pub struct Any<P> {
+   patterns: Box<[P]>,
+@@ -160,6 +240,21 @@ impl<M: Matcher> Matcher for Any<M> {
+   }
+ }
+ 
++/// Matches when either pattern matches the node.
++///
++/// # Type Parameters
++/// - `P1`: First pattern type
++/// - `P2`: Second pattern type
++///
++/// # Example
++///
++/// ```rust
++/// use ast_grep_core::ops::Op;
++///
++/// // Match either pattern
++/// let matcher = Op::either("let a = 1")
++///     .or("const a = 1");
++/// ```
+ pub struct Or<P1: Matcher, P2: Matcher> {
+   pattern1: P1,
+   pattern2: P2,
+@@ -195,6 +290,23 @@ where
+   }
+ }
+ 
++/// Negates a pattern - matches when the inner pattern does NOT match.
++///
++/// Important: `Not` rules never contribute bindings to the environment.
++/// Even if the inner pattern would match, a successful negation means
++/// there is nothing to bind.
++///
++/// # Type Parameters
++/// - `M`: Pattern type to negate
++///
++/// # Example
++///
++/// ```rust
++/// use ast_grep_core::ops::Op;
++///
++/// // Match anything except 'console.log'
++/// let matcher = Op::not("console.log($A)");
++/// ```
+ pub struct Not<M: Matcher> {
+   not: M,
+ }
+@@ -232,6 +344,30 @@ where
+   }
+ }
+ 
++/// A wrapper for composable pattern operations.
++///
++/// `Op` provides a fluent API for combining patterns using logical operators.
++/// Use [`Op::every`] to start an AND chain, [`Op::either`] to start an OR chain,
++/// or [`Op::not`], [`Op::all`], [`Op::any`] for other combinators.
++///
++/// # Type Parameters
++/// - `M`: The inner matcher type
++///
++/// # Example
++///
++/// ```rust
++/// use ast_grep_core::ops::Op;
++///
++/// // Chain multiple AND conditions
++/// let matcher = Op::every("let $A = $_")
++///     .and(Op::not("let $A = 123"))
++///     .and("$A.len() > 0");
++///
++/// // Chain multiple OR conditions
++/// let matcher = Op::either("let a = 1")
++///     .or("const a = 1")
++///     .or("var a = 1");
++/// ```
+ #[derive(Clone)]
+ pub struct Op<M: Matcher> {
+   inner: M,
+@@ -287,12 +423,33 @@ impl<L: Language> Op<L, MatchNone> {
+ */
+ 
+ impl<M: Matcher> Op<M> {
++  /// Creates a `Not` matcher that negates the given pattern.
++  ///
++  /// # Example
++  ///
++  /// ```rust
++  /// use ast_grep_core::ops::Op;
++  ///
++  /// let matcher = Op::not("console.log");
++  /// ```
+   pub fn not(pattern: M) -> Not<M> {
+     Not { not: pattern }
+   }
+ }
+ 
+ impl<M: Matcher> Op<M> {
++  /// Creates an `every` matcher that matches when all conditions are met.
++  ///
++  /// This is the starting point for an AND chain. Use `.and()` to add more conditions.
++  ///
++  /// # Example
++  ///
++  /// ```rust
++  /// use ast_grep_core::ops::Op;
++  ///
++  /// let matcher = Op::every("let $A = $_")
++  ///     .and(Op::not("let $A = 123"));
++  /// ```
+   pub fn every(pattern: M) -> Op<And<M, MatchAll>> {
+     Op {
+       inner: And {
+@@ -301,6 +458,19 @@ impl<M: Matcher> Op<M> {
+       },
+     }
+   }
++
++  /// Creates an `either` matcher that matches when any condition is met.
++  ///
++  /// This is the starting point for an OR chain. Use `.or()` to add more alternatives.
++  ///
++  /// # Example
++  ///
++  /// ```rust
++  /// use ast_grep_core::ops::Op;
++  ///
++  /// let matcher = Op::either("let a = 1")
++  ///     .or("const b = 2");
++  /// ```
+   pub fn either(pattern: M) -> Op<Or<M, MatchNone>> {
+     Op {
+       inner: Or {
+@@ -310,14 +480,45 @@ impl<M: Matcher> Op<M> {
+     }
+   }
+ 
++  /// Creates an `All` matcher from an iterator of patterns.
++  ///
++  /// All patterns must match the same node for the matcher to succeed.
++  ///
++  /// # Example
++  ///
++  /// ```rust
++  /// use ast_grep_core::ops::Op;
++  ///
++  /// let matcher = Op::all([
++  ///     "pattern1",
++  ///     "pattern2",
++  ///     "pattern3",
++  /// ]);
++  /// ```
+   pub fn all<MS: IntoIterator<Item = M>>(patterns: MS) -> All<M> {
+     All::new(patterns)
+   }
+ 
++  /// Creates an `Any` matcher from an iterator of patterns.
++  ///
++  /// The matcher succeeds if any pattern matches the node.
++  ///
++  /// # Example
++  ///
++  /// ```rust
++  /// use ast_grep_core::ops::Op;
++  ///
++  /// let matcher = Op::any([
++  ///     "pattern1",
++  ///     "pattern2",
++  ///     "pattern3",
++  /// ]);
++  /// ```
+   pub fn any<MS: IntoIterator<Item = M>>(patterns: MS) -> Any<M> {
+     Any::new(patterns)
+   }
+ 
++  /// Creates a new `Op` wrapping the given matcher.
+   pub fn new(matcher: M) -> Op<M> {
+     Self { inner: matcher }
+   }
+@@ -325,6 +526,17 @@ impl<M: Matcher> Op<M> {
+ 
+ type NestedAnd<M, N, O> = And<And<M, N>, O>;
+ impl<M: Matcher, N: Matcher> Op<And<M, N>> {
++  /// Adds another AND condition to the chain.
++  ///
++  /// # Example
++  ///
++  /// ```rust
++  /// use ast_grep_core::ops::Op;
++  ///
++  /// let matcher = Op::every("let $A = $_")
++  ///     .and(Op::not("let $A = 123"))
++  ///     .and("$A.len() > 0");
++  /// ```
+   pub fn and<O: Matcher>(self, other: O) -> Op<NestedAnd<M, N, O>> {
+     Op {
+       inner: And {
+@@ -337,6 +549,17 @@ impl<M: Matcher, N: Matcher> Op<And<M, N>> {
+ 
+ type NestedOr<M, N, O> = Or<Or<M, N>, O>;
+ impl<M: Matcher, N: Matcher> Op<Or<M, N>> {
++  /// Adds another OR alternative to the chain.
++  ///
++  /// # Example
++  ///
++  /// ```rust
++  /// use ast_grep_core::ops::Op;
++  ///
++  /// let matcher = Op::either("let a = 1")
++  ///     .or("const a = 1")
++  ///     .or("var a = 1");
++  /// ```
+   pub fn or<O: Matcher>(self, other: O) -> Op<NestedOr<M, N, O>> {
+     Op {
+       inner: Or {
+-- 
+2.43.0
+
+
+From efa0d9d6bc84cef7ab308106238c0089d9686095 Mon Sep 17 00:00:00 2001
+From: myhearwillgoon <lenovo@meta-chip.com>
+Date: Wed, 15 Jul 2026 09:49:31 +0800
+Subject: [PATCH 3/4] docs(core): Document meta variable environment API
+
+---
+ crates/core/src/meta_var.rs | 47 +++++++++++++++++++++++++++++++++++--
+ 1 file changed, 45 insertions(+), 2 deletions(-)
+
+diff --git a/crates/core/src/meta_var.rs b/crates/core/src/meta_var.rs
+index a54c531..680500c 100644
+--- a/crates/core/src/meta_var.rs
++++ b/crates/core/src/meta_var.rs
+@@ -1,3 +1,18 @@
++//! Meta variable handling for pattern captures.
++//!
++//! This module provides types for storing and retrieving captured values
++//! from pattern matches. Meta variables like `$A`, `$B`, or `$$C` in patterns
++//! are captured and stored in a [`MetaVarEnv`].
++//!
++//! # Examples
++//!
++//! ```rust
++//! use ast_grep_core::meta_var::MetaVarEnv;
++//!
++//! // After matching "let $A = $B" against "let x = 1"
++//! // env.get_match("A") returns "x"
++//! // env.get_match("B") returns "1"
++//! ```
+ use crate::match_tree::does_node_match_exactly;
+ use crate::matcher::Matcher;
+ use crate::source::Content;
+@@ -11,8 +26,17 @@ pub type MetaVariableID = String;
+ 
+ pub type Underlying<D> = Vec<<<D as Doc>::Source as Content>::Underlying>;
+ 
+-/// a dictionary that stores metavariable instantiation
+-/// const a = 123 matched with const a = $A will produce env: $A => 123
++/// A dictionary that stores metavariable instantiations.
++///
++/// When a pattern like `const a = $A` matches `const a = 123`,
++/// the environment will contain: `$A => 123`.
++///
++/// Supports both single matches (e.g., `$A`) and multiple matches (e.g., `$$A`).
++/// Also stores transformed variables for rewriting operations.
++///
++/// # Type Parameters
++/// - `'tree`: Lifetime of the tree-sitter parse tree
++/// - `D`: Document type implementing [`Doc`]
+ #[derive(Clone)]
+ pub struct MetaVarEnv<'tree, D: Doc> {
+   single_matched: HashMap<MetaVariableID, Node<'tree, D>>,
+@@ -21,6 +45,7 @@ pub struct MetaVarEnv<'tree, D: Doc> {
+ }
+ 
+ impl<'t, D: Doc> MetaVarEnv<'t, D> {
++  /// Creates a new empty environment.
+   pub fn new() -> Self {
+     Self {
+       single_matched: HashMap::new(),
+@@ -29,6 +54,10 @@ impl<'t, D: Doc> MetaVarEnv<'t, D> {
+     }
+   }
+ 
++  /// Inserts a single match for the given variable.
++  ///
++  /// Returns `Some(self)` if the insertion succeeds, or `None` if the variable
++  /// already exists with a different value.
+   pub fn insert(&mut self, id: &str, ret: Node<'t, D>) -> Option<&mut Self> {
+     if self.match_variable(id, &ret) {
+       self.single_matched.insert(id.to_string(), ret);
+@@ -38,6 +67,9 @@ impl<'t, D: Doc> MetaVarEnv<'t, D> {
+     }
+   }
+ 
++  /// Inserts multiple matches for the given variable.
++  ///
++  /// Used for capturing multiple nodes with `$$VAR` patterns.
+   pub fn insert_multi(&mut self, id: &str, ret: Vec<Node<'t, D>>) -> Option<&mut Self> {
+     if self.match_multi_var(id, &ret) {
+       self.multi_matched.insert(id.to_string(), ret);
+@@ -47,10 +79,21 @@ impl<'t, D: Doc> MetaVarEnv<'t, D> {
+     }
+   }
+ 
++  /// Gets a single match for the given variable.
++  ///
++  /// # Example
++  ///
++  /// ```rust,ignore
++  /// // After matching "let $A = 1" against "let x = 1"
++  /// env.get_match("A") // returns Some(node representing "x")
++  /// ```
+   pub fn get_match(&self, var: &str) -> Option<&'_ Node<'t, D>> {
+     self.single_matched.get(var)
+   }
+ 
++  /// Gets multiple matches for the given variable.
++  ///
++  /// Used for variables captured with `$$VAR` patterns.
+   pub fn get_multiple_matches(&self, var: &str) -> Vec<Node<'t, D>> {
+     self.multi_matched.get(var).cloned().unwrap_or_default()
+   }
+-- 
+2.43.0
+
+
+From 72df516f6fb3f08c8e363c06370f1df5573721fa Mon Sep 17 00:00:00 2001
+From: myhearwillgoon <lenovo@meta-chip.com>
+Date: Wed, 15 Jul 2026 12:13:56 +0800
+Subject: [PATCH 4/4] docs(core): Correct ignored examples and doc headings
+ from L3 review
+
+- Use LanguageExt::ast_grep in ignored examples instead of non-public Root/`str`.
+
+- Reword MetaVarEnv example to reflect Option<&Node> return type.
+
+- Replace # Parameters with idiomatic # Arguments.
+
+- Remove semantically impossible .and("$A.len() > 0") chain in Op examples.
+---
+ crates/core/src/lib.rs      |  5 +++--
+ crates/core/src/matcher.rs  | 10 +++++-----
+ crates/core/src/meta_var.rs | 12 ++++++------
+ crates/core/src/node.rs     |  4 ++--
+ crates/core/src/ops.rs      |  4 ++--
+ 5 files changed, 18 insertions(+), 17 deletions(-)
+
+diff --git a/crates/core/src/lib.rs b/crates/core/src/lib.rs
+index 5b50b2d..b516e0a 100644
+--- a/crates/core/src/lib.rs
++++ b/crates/core/src/lib.rs
+@@ -16,13 +16,14 @@ While most users will use the ast-grep CLI, this library enables programmatic us
+ ## Example Usage
+ 
+ ```rust,ignore
+-use ast_grep_core::{AstGrep, Language};
++use ast_grep_core::language::Tsx;
++use ast_grep_core::tree_sitter::LanguageExt;
+ 
+ // Create an AST grep instance for TypeScript
+ let ast = Tsx.ast_grep("const x = 1");
+ 
+ // Find and replace using a pattern
+-ast.replace("const $A = $B", "let $A = $B");
++let _ = ast.replace("const $A = $B", "let $A = $B");
+ let result = ast.generate();
+ ```
+ 
+diff --git a/crates/core/src/matcher.rs b/crates/core/src/matcher.rs
+index 0891cf3..4882f6f 100644
+--- a/crates/core/src/matcher.rs
++++ b/crates/core/src/matcher.rs
+@@ -41,7 +41,7 @@ pub trait Matcher {
+   /// The return value is usually the input node itself, but it can be a different node.
+   /// For example, the `Has` matcher can return a child or descendant node.
+   ///
+-  /// # Parameters
++  /// # Arguments
+   /// - `node`: The AST node to match against
+   /// - `env`: Mutable reference to the meta-variable environment, updated with captures
+   fn match_node_with_env<'tree, D: Doc>(
+@@ -167,11 +167,11 @@ where
+ /// # Example
+ ///
+ /// ```rust,ignore
+-/// use ast_grep_core::matcher::{MatchAll, MatcherExt};
+-/// use ast_grep_core::{Root, Language};
++/// use ast_grep_core::matcher::MatchAll;
+ /// use ast_grep_core::language::Tsx;
++/// use ast_grep_core::tree_sitter::LanguageExt;
+ ///
+-/// let code = Root::str("let x = 1", Tsx);
++/// let code = Tsx.ast_grep("let x = 1");
+ /// let matcher = MatchAll;
+ /// // This will match any node in the AST
+ /// ```
+@@ -199,7 +199,7 @@ impl Matcher for MatchAll {
+ /// # Example
+ ///
+ /// ```rust
+-/// use ast_grep_core::matcher::{MatchNone, MatcherExt};
++/// use ast_grep_core::matcher::MatchNone;
+ ///
+ /// let matcher = MatchNone;
+ /// // This will never match any node
+diff --git a/crates/core/src/meta_var.rs b/crates/core/src/meta_var.rs
+index 680500c..3eafff7 100644
+--- a/crates/core/src/meta_var.rs
++++ b/crates/core/src/meta_var.rs
+@@ -1,7 +1,7 @@
+ //! Meta variable handling for pattern captures.
+ //!
+ //! This module provides types for storing and retrieving captured values
+-//! from pattern matches. Meta variables like `$A`, `$B`, or `$$C` in patterns
++//! from pattern matches. Meta variables like `$A`, `$$B`, or `$$$C` in patterns
+ //! are captured and stored in a [`MetaVarEnv`].
+ //!
+ //! # Examples
+@@ -10,8 +10,8 @@
+ //! use ast_grep_core::meta_var::MetaVarEnv;
+ //!
+ //! // After matching "let $A = $B" against "let x = 1"
+-//! // env.get_match("A") returns "x"
+-//! // env.get_match("B") returns "1"
++//! // env.get_match("A") returns the node for `x`
++//! // env.get_match("B") returns the node for `1`
+ //! ```
+ use crate::match_tree::does_node_match_exactly;
+ use crate::matcher::Matcher;
+@@ -31,7 +31,7 @@ pub type Underlying<D> = Vec<<<D as Doc>::Source as Content>::Underlying>;
+ /// When a pattern like `const a = $A` matches `const a = 123`,
+ /// the environment will contain: `$A => 123`.
+ ///
+-/// Supports both single matches (e.g., `$A`) and multiple matches (e.g., `$$A`).
++/// Supports both single matches (e.g., `$A`) and multiple matches (e.g., `$$$A`).
+ /// Also stores transformed variables for rewriting operations.
+ ///
+ /// # Type Parameters
+@@ -69,7 +69,7 @@ impl<'t, D: Doc> MetaVarEnv<'t, D> {
+ 
+   /// Inserts multiple matches for the given variable.
+   ///
+-  /// Used for capturing multiple nodes with `$$VAR` patterns.
++  /// Used for capturing multiple nodes with `$$$VAR` patterns.
+   pub fn insert_multi(&mut self, id: &str, ret: Vec<Node<'t, D>>) -> Option<&mut Self> {
+     if self.match_multi_var(id, &ret) {
+       self.multi_matched.insert(id.to_string(), ret);
+@@ -93,7 +93,7 @@ impl<'t, D: Doc> MetaVarEnv<'t, D> {
+ 
+   /// Gets multiple matches for the given variable.
+   ///
+-  /// Used for variables captured with `$$VAR` patterns.
++  /// Used for variables captured with `$$$VAR` patterns.
+   pub fn get_multiple_matches(&self, var: &str) -> Vec<Node<'t, D>> {
+     self.multi_matched.get(var).cloned().unwrap_or_default()
+   }
+diff --git a/crates/core/src/node.rs b/crates/core/src/node.rs
+index 6af7070..ba7efc8 100644
+--- a/crates/core/src/node.rs
++++ b/crates/core/src/node.rs
+@@ -8,10 +8,10 @@
+ //! # Examples
+ //!
+ //! ```rust,ignore
+-//! use ast_grep_core::{Root, Language};
+ //! use ast_grep_core::language::Tsx;
++//! use ast_grep_core::tree_sitter::LanguageExt;
+ //!
+-//! let code = Root::str("let x = 1", Tsx);
++//! let code = Tsx.ast_grep("let x = 1");
+ //! let root_node = code.root();
+ //! // Now you can traverse and match against nodes
+ //! ```
+diff --git a/crates/core/src/ops.rs b/crates/core/src/ops.rs
+index 89f2b03..1f5aaaa 100644
+--- a/crates/core/src/ops.rs
++++ b/crates/core/src/ops.rs
+@@ -361,7 +361,7 @@ where
+ /// // Chain multiple AND conditions
+ /// let matcher = Op::every("let $A = $_")
+ ///     .and(Op::not("let $A = 123"))
+-///     .and("$A.len() > 0");
++///     .and(Op::not("let $A = null"));
+ ///
+ /// // Chain multiple OR conditions
+ /// let matcher = Op::either("let a = 1")
+@@ -535,7 +535,7 @@ impl<M: Matcher, N: Matcher> Op<And<M, N>> {
+   ///
+   /// let matcher = Op::every("let $A = $_")
+   ///     .and(Op::not("let $A = 123"))
+-  ///     .and("$A.len() > 0");
++  ///     .and(Op::not("let $A = null"));
+   /// ```
+   pub fn and<O: Matcher>(self, other: O) -> Op<NestedAnd<M, N, O>> {
+     Op {
+-- 
+2.43.0
+
